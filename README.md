@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/screenshots/codex-island-dashboard.jpg" alt="Codex Island 真实运行界面" width="620" />
 
-  <p><strong>把 Codex 周额度放在桌面最顺手的位置。</strong></p>
-  <p>复用本机登录态，无需重复登录；轻触胶囊即可查看套餐、剩余额度与重置时间。</p>
+  <p><strong>把 Codex 与 Claude Code 额度放在桌面最顺手的位置。</strong></p>
+  <p>复用本机登录态，无需重复登录；轻触胶囊即可切换查看套餐、剩余额度与重置时间。</p>
 
   <p>
     <a href="https://github.com/s840207702/codex-island/releases/latest">下载最新版</a> ·
@@ -17,8 +17,8 @@
 
 | | 能力 | 体验 |
 | --- | --- | --- |
-| **01** | 顶部动态岛 | 剩余额度与倒计时常驻桌面顶部，悬停展开、离开收起 |
-| **02** | 周额度识别 | 从服务端可用窗口中识别最长周期，避免把 7 天额度误标成短周期额度 |
+| **01** | 桌面额度悬浮窗 | Codex 与流量余量常驻桌面右下角，启动后仍可自由拖动 |
+| **02** | 双平台额度 | 同时读取 Codex 周额度，以及 Claude Code 的 5 小时、全局周额度与 Fable 5 专属周额度 |
 | **03** | 渐进式提醒 | 额度颜色随余量变化；低额度时提供克制但明确的视觉提醒 |
 | **04** | 创作流交互 | 支持锁定常驻、拖动定位、窗口透明度与全屏沉浸状态 |
 | **05** | 系统级能力 | 系统托盘、开机启动、立即刷新和多语言切换 |
@@ -36,7 +36,7 @@
 
 ### 运行要求
 
-- 已在本机登录 Codex，并存在 `~/.codex/auth.json`
+- 已在本机登录 Codex 和/或 Claude Code（至少登录一个即可）
 - Node.js 20+
 - Rust stable
 - Windows 10/11（WebView2）或 macOS 11+
@@ -48,24 +48,27 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-启动后，Codex Island 会出现在当前显示器顶部中央。将鼠标移入胶囊即可展开详情；托盘菜单提供显示、刷新、开机启动、语言切换和退出操作。
+启动后，Codex Island 默认出现在主显示器工作区右下角，并避开任务栏；本次运行中仍可自由拖动。托盘菜单提供显示、刷新、开机启动、语言切换和退出操作。
 
 > [!NOTE]
-> Codex Island 读取 OpenAI 服务端返回的额度状态，不会绕过或修改平台限额。服务端存在同步延迟时，界面会展示当时可读取的数据。
+> Codex Island 读取 OpenAI 与 Anthropic 服务端返回的额度状态，不会绕过或修改平台限额。服务端存在同步延迟时，界面会展示当时可读取的数据。
 
 ## 当前额度策略
 
 当前 OpenAI 额度接口响应中只包含周额度窗口。Codex Island 会从服务端返回的可用窗口中选择周期最长者作为周额度，因此不会把 7 天额度误标成原来的 5 小时额度。
 
-如果 OpenAI 后续恢复短周期窗口，项目中仍保留双额度映射与界面实现的恢复入口。
+Claude Code 使用订阅登录时显示 5 小时、全局周额度，以及服务端返回的模型专属周额度（例如 Fable 5）；API Key 计费模式没有同类订阅额度窗口。两个平台独立同步，其中一个未登录或暂时失败不会影响另一个。
 
 ## 工作方式
 
 ```mermaid
 flowchart LR
     A["本机 ~/.codex/auth.json"] --> B["Tauri / Rust 后端"]
+    E["Claude Code 本机凭据"] --> B
     B --> C["OpenAI usage 接口"]
+    B --> F["Anthropic usage 接口"]
     C --> B
+    F --> B
     B --> D["React 动态岛界面"]
 ```
 
@@ -73,11 +76,11 @@ flowchart LR
 | --- | --- |
 | React / TypeScript | 胶囊、详情面板、交互状态与多语言文案 |
 | Tauri / Rust | 登录态读取、额度请求、原生窗口与系统托盘 |
-| OpenAI usage | 套餐、额度窗口和重置时间的数据来源 |
+| OpenAI / Anthropic usage | 套餐、额度窗口和重置时间的数据来源 |
 
 ### 隐私边界
 
-`~/.codex/auth.json` 只由本地 Rust 后端读取。访问令牌不会进入 React 状态、不会写入项目配置，也不会发送给 `chatgpt.com` 之外的服务。
+Codex 与 Claude Code 的本机凭据只由 Rust 后端读取。访问令牌不会进入 React 状态或写入项目配置，只会发送给各自对应的 OpenAI / Anthropic 服务。
 
 ## 构建
 
