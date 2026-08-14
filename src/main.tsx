@@ -5,17 +5,13 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { RefreshCw, Pin, X, CircleAlert, LoaderCircle, Github, Layers2 } from "lucide-react";
-import { CircularProgressbarWithChildren } from "react-circular-progressbar";
-import "react-circular-progressbar/dist/styles.css";
 import "./styles.css";
 import "./overrides.css";
 
 type WindowData = { used_percent: number; remaining_percent: number; reset_after_seconds: number; reset_at?: number | string | null };
-type CodexUsage = { weekly: WindowData; plan_type: string; plan_multiplier?: string | null; reset_credits?: number | null; reset_credit_expires_at?: number | string | null; credit_balance?: number | null; has_credits: boolean };
-type ClaudeUsage = { five_hour?: WindowData | null; seven_day?: WindowData | null; weekly_scoped?: WindowData | null; weekly_scoped_label?: string | null; seven_day_opus?: WindowData | null; seven_day_sonnet?: WindowData | null; plan_type: string; extra_usage?: { enabled: boolean; monthly_limit?: number | null; used_credits?: number | null; utilization?: number | null } | null };
-type TrafficUsage = { used_gb: number; remaining_gb: number; quota_gb: number; reset_date: string; estimated: boolean; fetched_at?: string | null };
-type Usage = { codex?: CodexUsage | null; claude?: ClaudeUsage | null; traffic?: TrafficUsage | null; errors: { codex?: string | null; claude?: string | null; traffic?: string | null }; fetched_at: string };
-type Provider = "codex" | "claude";
+type Usage = { weekly: WindowData; plan_type: string; plan_multiplier?: string | null; reset_credits?: number | null; reset_credit_expires_at?: number | string | null; credit_balance?: number | null; has_credits: boolean; fetched_at: string };
+// Legacy dual-window fields, retained for a possible 5-hour quota restoration:
+// type Usage = { primary: WindowData; secondary: WindowData; ... };
 type ImmersiveState = { active: boolean };
 type QuotaTemperature = { color: string; urgent: boolean; critical: boolean };
 const supportedLocales = ["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "pt-BR", "ru"] as const;
@@ -42,10 +38,9 @@ const hasTauriRuntime = "__TAURI_INTERNALS__" in window;
 const isMacPlatform = /Macintosh|Mac OS X/.test(navigator.userAgent) || navigator.platform.toLowerCase().startsWith("mac");
 if (isMacPlatform) document.documentElement.classList.add("platform-macos");
 const previewMode = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("preview") : null;
-const isWeeklyPreview = previewMode === "weekly" || previewMode === "weekly-panel" || previewMode === "claude-panel";
-const isDetailWindow = hasTauriRuntime ? getCurrentWindow().label === "panel" : previewMode === "weekly-panel" || previewMode === "claude-panel";
-const simpleMode = !isDetailWindow && !isWeeklyPreview;
-const previewUsage: Usage = { codex: { weekly: { used_percent: 2, remaining_percent: 98, reset_after_seconds: 595621, reset_at: 1784506992 }, plan_type: "pro", has_credits: false }, claude: { five_hour: { used_percent: 26, remaining_percent: 74, reset_after_seconds: 8200 }, seven_day: { used_percent: 41, remaining_percent: 59, reset_after_seconds: 352000 }, weekly_scoped: { used_percent: 4, remaining_percent: 96, reset_after_seconds: 352000 }, weekly_scoped_label: "Fable 5", plan_type: "max" }, traffic: { used_gb: 2.97, remaining_gb: 997.03, quota_gb: 1000, reset_date: "2026-09-13", estimated: true, fetched_at: "preview" }, errors: {}, fetched_at: "preview" };
+const isWeeklyPreview = previewMode === "weekly" || previewMode === "weekly-panel";
+const isDetailWindow = hasTauriRuntime ? getCurrentWindow().label === "panel" : previewMode === "weekly-panel";
+const previewUsage: Usage = { weekly: { used_percent: 2, remaining_percent: 98, reset_after_seconds: 595621, reset_at: 1784506992 }, plan_type: "pro", has_credits: false, fetched_at: "preview" };
 if (isWeeklyPreview) document.documentElement.classList.add("weekly-preview");
 
 const compactTime = (seconds: number) => {
@@ -89,26 +84,6 @@ const weeklyResetText = (window: WindowData, locale: Locale, copy: AppCopy) => {
   const date = resetDate(window); if (!date) return copy.resetAfter(compactTime(window.reset_after_seconds));
   return copy.willReset(new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(date));
 };
-const simpleCodexReset = (window: WindowData | null | undefined, locale: Locale) => {
-  if (!window) return "—";
-  const date = resetDate(window);
-  if (!date) return compactWeeklyTime(window.reset_after_seconds);
-  return new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
-};
-const simpleTrafficReset = (value: string | null | undefined, locale: Locale) => {
-  if (!value) return "—";
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric" }).format(date);
-};
-const simpleTrafficValue = (value: number | null | undefined) => {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value.toFixed(1)} GB`;
-};
-const simpleTrafficRingValue = (value: number | null | undefined) => {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)}G`;
-};
 const planLabel = (plan: string) => ({ plus: "Plus", pro: "Pro", business: "Business", team: "Team", enterprise: "Enterprise" }[plan.toLowerCase()] ?? plan.replace(/(^|[_-])(\w)/g, (_, __, char) => char.toUpperCase()));
 const paidPlanClass = (plan: string | undefined) => plan && ["plus", "pro"].includes(plan.toLowerCase()) ? "plan-label--gold" : "";
 const expiryText = (value: number | string | null | undefined, locale: Locale, copy: AppCopy) => { if (!value) return null; const date = new Date(typeof value === "number" ? value * 1000 : value); return Number.isNaN(date.getTime()) ? null : copy.earliestExpiry(new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date)); };
@@ -125,7 +100,7 @@ function Ring({ label, window, period, locale, copy }: { label: string; window: 
 }
 
 function App() {
-  const [usage, setUsage] = useState<Usage | null>(isWeeklyPreview ? previewUsage : null);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(() => {
     // Restore hover-first behavior once for existing installs that used the former pin default.
@@ -136,7 +111,7 @@ function App() {
     }
     return localStorage.getItem("quota-island-pinned") === "true";
   });
-  const [loading, setLoading] = useState(!isWeeklyPreview);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [opacity, setOpacity] = useState(() => Number(localStorage.getItem("codex-island-opacity") ?? "100"));
@@ -145,7 +120,6 @@ function App() {
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [panelClosing, setPanelClosing] = useState(false);
-  const [provider, setProvider] = useState<Provider>(() => previewMode === "claude-panel" || localStorage.getItem("codex-island-provider") === "claude" ? "claude" : "codex");
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = localStorage.getItem("codex-island-language");
     return isLocale(saved) ? saved : "zh-CN";
@@ -221,13 +195,6 @@ function App() {
     return () => { window.removeEventListener("codex-island-language-dom-change", handleDomLanguage); window.removeEventListener("codex-island-panel-shown", handlePanelShown); disposeLanguage?.(); disposeRefresh?.(); disposeUsage?.(); disposeUsageError?.(); };
   }, []);
   useEffect(() => { localStorage.setItem("codex-island-language", locale); document.documentElement.lang = locale; }, [locale]);
-  useEffect(() => { localStorage.setItem("codex-island-provider", provider); }, [provider]);
-  useEffect(() => {
-    if (isWeeklyPreview) return;
-    let dispose: (() => void) | undefined;
-    void listen<Provider>("codex-island-provider-change", (event) => { if (event.payload === "codex" || event.payload === "claude") setProvider(event.payload); }).then((unlisten) => { dispose = unlisten; });
-    return () => dispose?.();
-  }, []);
   useEffect(() => { pinnedRef.current = pinned; }, [pinned]);
   useEffect(() => {
     const blockContextMenu = (event: MouseEvent) => event.preventDefault();
@@ -265,7 +232,7 @@ function App() {
     return () => { window.cancelAnimationFrame(frame); observer.disconnect(); };
   }, [expanded, immersive]);
   useEffect(() => {
-    if (isDetailWindow || isWeeklyPreview || simpleMode) return;
+    if (isDetailWindow || isWeeklyPreview) return;
     const schedule = (active: boolean) => {
       if (immersiveCandidate.current === active) return;
       immersiveCandidate.current = active;
@@ -280,7 +247,7 @@ function App() {
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (isDetailWindow || isWeeklyPreview || simpleMode) return;
+    if (isDetailWindow || isWeeklyPreview) return;
     if (expanded && !immersive) {
       void emit("codex-island-detail-closing", false);
       void invoke("show_detail_panel").catch(() => undefined);
@@ -300,7 +267,7 @@ function App() {
     return () => dispose?.();
   }, []);
   useEffect(() => {
-    if (isDetailWindow || isWeeklyPreview || simpleMode) return;
+    if (isDetailWindow || isWeeklyPreview) return;
     let disposeHover: (() => void) | undefined;
     let disposePin: (() => void) | undefined;
     void Promise.all([
@@ -310,27 +277,15 @@ function App() {
     return () => { disposeHover?.(); disposePin?.(); };
   }, []);
   useEffect(() => {
-    if (isDetailWindow || isWeeklyPreview || simpleMode) return;
+    if (isDetailWindow || isWeeklyPreview) return;
     const handleWindowBlur = () => { if (expanded && !immersive) closeIslandLater(); };
     window.addEventListener("blur", handleWindowBlur);
     return () => window.removeEventListener("blur", handleWindowBlur);
   }, [expanded, immersive, pinned]);
   const topQuota = useMemo(() => {
     if (!usage) return null;
-    const quota = provider === "codex" ? usage.codex?.weekly : usage.claude?.five_hour ?? usage.claude?.seven_day;
-    return quota ? { quota, temperature: quotaTemperature(quota.remaining_percent) } : null;
-  }, [usage, provider]);
-  const activePlan = provider === "codex" ? usage?.codex?.plan_type : usage?.claude?.plan_type;
-  const activeMultiplier = provider === "codex" ? usage?.codex?.plan_multiplier : null;
-  const activeError = usage?.errors[provider];
-  const activeWindows = provider === "codex"
-    ? usage?.codex ? [{ label: copy.thisWeek, window: usage.codex.weekly, period: "weekly" as const }] : []
-    : usage?.claude ? [
-        ...(usage.claude.five_hour ? [{ label: copy.fiveHours, window: usage.claude.five_hour, period: "short" as const }] : []),
-        ...(usage.claude.seven_day ? [{ label: copy.thisWeek, window: usage.claude.seven_day, period: "weekly" as const }] : []),
-        ...(usage.claude.weekly_scoped ? [{ label: usage.claude.weekly_scoped_label ?? "Fable 5", window: usage.claude.weekly_scoped, period: "weekly" as const }] : []),
-      ] : [];
-  const syncedSource = usage?.codex && usage?.claude ? "OpenAI + Anthropic" : usage?.claude ? "Anthropic" : "OpenAI";
+    return { quota: usage.weekly, temperature: quotaTemperature(usage.weekly.remaining_percent) };
+  }, [usage]);
   const quit = () => invoke("exit_app").catch(() => undefined);
   const openExternal = (url: string) => { void openUrl(url).catch(() => undefined); };
 
@@ -352,7 +307,7 @@ function App() {
     }, 150);
   };
   useEffect(() => {
-    if (isDetailWindow || isWeeklyPreview || simpleMode) return;
+    if (isDetailWindow || isWeeklyPreview) return;
     const checkCursor = () => {
       if (immersive) { cursorInsideIsland.current = false; return; }
       void invoke<boolean>("is_cursor_over_island").then((overIsland) => {
@@ -377,7 +332,6 @@ function App() {
   const keepSettingsOpen = () => { if (settingsTimer.current) window.clearTimeout(settingsTimer.current); };
   const hideSettingsLater = () => { settingsTimer.current = window.setTimeout(() => { setSettingsOpen(false); settingsTimer.current = null; }, 480); };
   const changeOpacity = (value: number) => { setOpacity(value); void emit("codex-island-opacity-change", value); };
-  const changeProvider = (value: Provider) => { setProvider(value); void emit("codex-island-provider-change", value); };
   const beginPotentialDrag = (event: React.MouseEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     if (event.button !== 0 || target.closest("input, button:not(.island-bar), .confirm-dialog")) return;
@@ -395,58 +349,21 @@ function App() {
     if (dragging.current) void invoke("save_window_position").catch(() => undefined);
     window.setTimeout(() => { dragOrigin.current = null; dragging.current = false; }, 0);
   };
-  if (simpleMode) {
-    const codexWindow = usage?.codex?.weekly;
-    const traffic = usage?.traffic;
-    const codexColor = quotaTemperature(codexWindow?.remaining_percent ?? 100).color;
-    const trafficRemainingPercent = traffic && traffic.quota_gb > 0 ? (traffic.remaining_gb / traffic.quota_gb) * 100 : 100;
-    const trafficColor = quotaTemperature(trafficRemainingPercent).color;
-    return <main
-      ref={islandRef}
-      className="simple-quota-widget"
-      onMouseDownCapture={beginPotentialDrag}
-      onMouseMoveCapture={continuePotentialDrag}
-      onMouseUpCapture={finishPotentialDrag}
-      title={loading ? "正在刷新" : usage?.errors.traffic || usage?.errors.codex || "数据已同步"}
-    >
-      <div ref={barRef} className="simple-quota-card" role="status" aria-label="Codex 与流量额度">
-        <section className={`quota-orb ${usage?.errors.codex ? "quota-orb--error" : ""}`} aria-label={`Codex 剩余 ${codexWindow ? `${Math.round(codexWindow.remaining_percent)}%` : "未知"}`}>
-          <div className="quota-orb__ring">
-            <CircularProgressbarWithChildren value={Math.max(0, Math.min(100, codexWindow?.remaining_percent ?? 0))} strokeWidth={8} styles={{ path: { stroke: usage?.errors.codex ? "#ed6f79" : codexColor }, trail: { stroke: "rgba(255,255,255,.08)" } }}>
-              <strong style={{ color: usage?.errors.codex ? "#ed6f79" : codexColor }}>{codexWindow ? `${Math.round(codexWindow.remaining_percent)}%` : "—"}</strong>
-            </CircularProgressbarWithChildren>
-          </div>
-          <small>{simpleCodexReset(codexWindow, locale)}</small>
-        </section>
-        <section className={`quota-orb ${usage?.errors.traffic ? "quota-orb--error" : ""}`} aria-label={`流量剩余 ${traffic ? simpleTrafficValue(traffic.remaining_gb) : "未知"}`}>
-          <div className="quota-orb__ring">
-            <CircularProgressbarWithChildren value={Math.max(0, Math.min(100, trafficRemainingPercent))} strokeWidth={8} styles={{ path: { stroke: usage?.errors.traffic ? "#ed6f79" : trafficColor }, trail: { stroke: "rgba(255,255,255,.08)" } }}>
-              <strong style={{ color: usage?.errors.traffic ? "#ed6f79" : trafficColor }}>{simpleTrafficRingValue(traffic?.remaining_gb)}</strong>
-            </CircularProgressbarWithChildren>
-          </div>
-          <small>{simpleTrafficReset(traffic?.reset_date, locale)}</small>
-        </section>
-      </div>
-    </main>;
-  }
   const detail = <article className={`island-panel ${isDetailWindow ? "island-panel--window" : ""} ${closing || panelClosing ? "island-panel--closing" : ""}`}>
-      <header><div className="panel-brand"><span className="brand-orbit" /><strong>Codex Island</strong><span className={`plan-label ${paidPlanClass(activePlan)}`}>{activePlan ? planLabel(activePlan) : "—"}{activeMultiplier ? ` · ${activeMultiplier}` : ""}</span></div><div className="controls">
+      <header><div className="panel-brand"><span className="brand-orbit" /><strong>Codex Island</strong><span className={`plan-label ${paidPlanClass(usage?.plan_type)}`}>{usage ? planLabel(usage.plan_type) : "—"}{usage?.plan_multiplier ? ` · ${usage.plan_multiplier}` : ""}</span></div><div className="controls">
         <button className="icon-button icon-button--external" onClick={() => openExternal("https://github.com/s840207702/codex-island")} title={copy.github} aria-label={copy.github}><Github size={16} /></button><button className="icon-button icon-button--avatar" onClick={() => openExternal("https://www.feige177.com")} title={copy.toolbox} aria-label={copy.toolbox}><img src="/feige-toolbox-avatar.png" alt="" /></button><span className="control-divider" aria-hidden="true" /><button className={`icon-button ${pinned ? "icon-button--selected" : ""}`} onClick={() => setPinned(v => { const next = !v; if (isDetailWindow) void emit("codex-island-detail-pin", next); return next; })} title={pinned ? copy.unpin : copy.pin}><Pin size={16} /></button><button className={`icon-button icon-button--opacity ${settingsOpen ? "icon-button--selected" : ""}`} onPointerEnter={keepSettingsOpen} onPointerLeave={hideSettingsLater} onClick={() => setSettingsOpen(v => !v)} title={copy.opacity} aria-label={copy.opacity}><Layers2 size={17} strokeWidth={1.8} /></button>
       </div></header>
-      <nav className="provider-switch" aria-label="AI provider">
-        {(["codex", "claude"] as Provider[]).map((item) => { const quota = item === "codex" ? usage?.codex?.weekly : usage?.claude?.five_hour ?? usage?.claude?.seven_day; return <button key={item} className={provider === item ? "selected" : ""} onClick={() => changeProvider(item)}><span>{item === "codex" ? "Codex" : "Claude Code"}</span><em className={usage?.errors[item] ? "provider-status--error" : ""}>{quota ? `${Math.round(quota.remaining_percent)}%` : "—"}</em></button>; })}
-      </nav>
       {settingsOpen && <section onPointerEnter={keepSettingsOpen} onPointerLeave={hideSettingsLater} className="settings-popover" aria-label={copy.opacity}><span>{opacity}%</span><input aria-label={copy.opacity} type="range" min="65" max="100" value={opacity} onChange={(event) => changeOpacity(Number(event.target.value))} /></section>}
       {/* Legacy dual-quota view, retained for a possible 5-hour quota restoration:
           <div className="overview"><Ring label={copy.fiveHours} window={usage.primary} period="short" ... /><Ring label={copy.thisWeek} window={usage.secondary} period="weekly" ... /></div> */}
-      {error && !usage ? <div className="error-state"><CircleAlert size={18} /><div><b>{copy.syncUnavailable}</b><span>{error}</span></div><button onClick={() => void refresh(true)}>{copy.retry}</button></div> : activeWindows.length > 0 ? <div className={`overview ${activeWindows.length >= 3 ? "overview--three" : activeWindows.length === 1 ? "overview--weekly" : "overview--providers"}`}>{activeWindows.map((item) => <Ring key={item.label} label={item.label} window={item.window} period={item.period} locale={locale} copy={copy} />)}</div> : <div className="error-state provider-error"><CircleAlert size={18} /><div><b>{provider === "claude" ? "Claude Code" : "Codex"} {copy.syncUnavailable}</b><span>{activeError ?? copy.syncUnavailable}</span></div><button onClick={() => void refresh(true)}>{copy.retry}</button></div>}
-      <footer className="status-rail"><span className="status-source">{loading ? <LoaderCircle className="spinning sync-spinner" size={15} /> : <i className={`live-dot ${stale ? "live-dot--error" : ""}`} />}{stale ? copy.staleRetry : !loading && copy.synced.replace("OpenAI", syncedSource)}</span>{provider === "codex" && usage?.codex?.reset_credits != null && <em className="reset-credit">{copy.resetCredits} {usage.codex.reset_credits}{expiryText(usage.codex.reset_credit_expires_at, locale, copy) ? ` · ${expiryText(usage.codex.reset_credit_expires_at, locale, copy)}` : ""}</em>}<div><button className="icon-button" onClick={() => void refresh(true)} title={copy.refresh}><RefreshCw size={16} className={loading ? "spinning" : ""} /></button><button className="icon-button" onClick={() => setExitConfirmOpen(true)} title={copy.exit} aria-label={copy.exit}><X size={16} /></button></div></footer>
+      {error && !usage ? <div className="error-state"><CircleAlert size={18} /><div><b>{copy.syncUnavailable}</b><span>{error}</span></div><button onClick={() => void refresh(true)}>{copy.retry}</button></div> : usage && <div className="overview overview--weekly"><Ring label={copy.thisWeek} window={usage.weekly} period="weekly" locale={locale} copy={copy} /></div>}
+      <footer className="status-rail"><span className="status-source">{loading ? <LoaderCircle className="spinning sync-spinner" size={15} /> : <i className={`live-dot ${stale ? "live-dot--error" : ""}`} />}{stale ? copy.staleRetry : !loading && copy.synced}</span>{usage?.reset_credits != null && <em className="reset-credit">{copy.resetCredits} {usage.reset_credits}{expiryText(usage.reset_credit_expires_at, locale, copy) ? ` · ${expiryText(usage.reset_credit_expires_at, locale, copy)}` : ""}</em>}<div><button className="icon-button" onClick={() => void refresh(true)} title={copy.refresh}><RefreshCw size={16} className={loading ? "spinning" : ""} /></button><button className="icon-button" onClick={() => setExitConfirmOpen(true)} title={copy.exit} aria-label={copy.exit}><X size={16} /></button></div></footer>
       {exitConfirmOpen && <section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="exit-dialog-title"><div className="confirm-dialog__card"><span className="confirm-dialog__eyebrow">{copy.exitConfirm}</span><strong id="exit-dialog-title">{copy.exitQuestion}</strong><p>{copy.exitBody}</p><div><button className="text-action" onClick={() => setExitConfirmOpen(false)}>{copy.cancel}</button><button className="confirm-dialog__exit" onClick={quit}>{copy.exitApp}</button></div></div></section>}
     </article>;
   if (isDetailWindow) return <main className="detail-hitbox" onPointerEnter={() => void emit("codex-island-detail-hover", true)} onPointerLeave={() => void emit("codex-island-detail-hover", false)}>{detail}</main>;
   return <main ref={islandRef} className={`island-shell ${expanded ? "island-shell--active" : ""} ${immersive ? "island-shell--immersive" : ""}`} onPointerEnter={openIsland} onPointerLeave={closeIslandLater} onMouseDownCapture={beginPotentialDrag} onMouseMoveCapture={continuePotentialDrag} onMouseUpCapture={finishPotentialDrag}>
     <div ref={barRef} className="island-bar" role="status" aria-label={immersive ? copy.immersiveQuota : copy.openQuota}>
-      <span className="bar-identity"><i className={`live-dot quota-dot ${error || activeError ? "live-dot--error" : ""} ${topQuota?.temperature.critical ? "quota-dot--pulse" : ""}`} style={!error && !activeError && topQuota ? { "--quota-color": topQuota.temperature.color } as React.CSSProperties : undefined} /><span className="brand-orbit" aria-hidden="true" /><b>{provider === "claude" ? "Claude" : "Codex"}</b></span><span className="bar-summary">{topQuota ? <span className="bar-summary__value"><span className="quota-value" style={{ "--quota-color": topQuota.temperature.color } as React.CSSProperties}>{Math.round(topQuota.quota.remaining_percent)}%</span> · {(provider === "claude" && usage?.claude?.five_hour) ? compactTime(topQuota.quota.reset_after_seconds) : compactWeeklyTime(topQuota.quota.reset_after_seconds)}</span> : "—"}</span>
+      <span className="bar-identity"><i className={`live-dot quota-dot ${error ? "live-dot--error" : ""} ${topQuota?.temperature.critical ? "quota-dot--pulse" : ""}`} style={!error && topQuota ? { "--quota-color": topQuota.temperature.color } as React.CSSProperties : undefined} /><span className="brand-orbit" aria-hidden="true" /><b>Codex</b></span><span className="bar-summary">{topQuota ? <span className="bar-summary__value"><span className="quota-value" style={{ "--quota-color": topQuota.temperature.color } as React.CSSProperties}>{Math.round(topQuota.quota.remaining_percent)}%</span> · {compactWeeklyTime(topQuota.quota.reset_after_seconds)}</span> : "—"}</span>
     </div>
   </main>;
 }
