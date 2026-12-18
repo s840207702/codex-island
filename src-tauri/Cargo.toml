@@ -2,6 +2,7 @@
 name = "codex-island"
 version = "1.0.5"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "codex_island_lib"

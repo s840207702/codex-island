@@ -9,7 +9,7 @@
 直接用本机已经登录的 Codex，不用再登录一次。<br>
 平时是屏幕顶上的一颗小胶囊，鼠标移上去就展开套餐、剩余额度和重置时间。
 
-<sub>Windows · macOS · Linux　·　Tauri 2 + Rust + React</sub>
+<sub>Windows · macOS · Linux　·　Tauri 2 + Rust + React　·　MIT 开源</sub>
 
 [下载](https://github.com/s840207702/codex-island/releases/latest) · [能做什么](#能做什么) · [怎么用](#怎么用) · [工作方式](#工作方式) · [自己编译](#自己编译)
 
@@ -146,3 +146,7 @@ codex-island/
 ## 反馈
 
 显示不对、额度字段变了、某个系统上用不了，都欢迎到 [Issues](https://github.com/s840207702/codex-island/issues) 说一声，附上系统版本和复现步骤。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 非哥
